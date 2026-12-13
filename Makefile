@@ -1,6 +1,6 @@
 include $(TOPDIR)/rules.mk
 
-PKG_NAME:=luci-app-devpin
+PKG_NAME:=ispchoose
 PKG_VERSION:=0.1.0
 PKG_RELEASE:=1
 PKG_LICENSE:=MIT
@@ -26,32 +26,32 @@ define Build/Compile
 endef
 
 define Package/$(PKG_NAME)/install
-	$(INSTALL_DIR) $(1)/usr/lib/devpin
-	$(INSTALL_DATA) ./root/usr/lib/devpin/apply.sh $(1)/usr/lib/devpin/apply.sh
-	chmod 0755 $(1)/usr/lib/devpin/apply.sh
+	$(INSTALL_DIR) $(1)/usr/lib/ispchoose
+	$(INSTALL_DATA) ./root/usr/lib/ispchoose/apply.sh $(1)/usr/lib/ispchoose/apply.sh
+	chmod 0755 $(1)/usr/lib/ispchoose/apply.sh
 	$(INSTALL_DIR) $(1)/etc/config $(1)/etc/init.d $(1)/usr/libexec/rpcd
-	$(INSTALL_CONF) ./root/etc/config/devpin $(1)/etc/config/devpin
-	$(INSTALL_BIN) ./root/etc/init.d/devpin $(1)/etc/init.d/devpin
-	$(INSTALL_BIN) ./root/usr/libexec/rpcd/luci.devpin $(1)/usr/libexec/rpcd/luci.devpin
+	$(INSTALL_CONF) ./root/etc/config/ispchoose $(1)/etc/config/ispchoose
+	$(INSTALL_BIN) ./root/etc/init.d/ispchoose $(1)/etc/init.d/ispchoose
+	$(INSTALL_BIN) ./root/usr/libexec/rpcd/luci.ispchoose $(1)/usr/libexec/rpcd/luci.ispchoose
 	$(INSTALL_DIR) $(1)/usr/share/luci/menu.d $(1)/usr/share/rpcd/acl.d
-	$(INSTALL_DATA) ./root/usr/share/luci/menu.d/luci-app-devpin.json $(1)/usr/share/luci/menu.d/
-	$(INSTALL_DATA) ./root/usr/share/rpcd/acl.d/luci-app-devpin.json $(1)/usr/share/rpcd/acl.d/
-	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/devpin
-	$(INSTALL_DATA) ./htdocs/luci-static/resources/view/devpin/devices.js $(1)/www/luci-static/resources/view/devpin/
+	$(INSTALL_DATA) ./root/usr/share/luci/menu.d/ispchoose.json $(1)/usr/share/luci/menu.d/
+	$(INSTALL_DATA) ./root/usr/share/rpcd/acl.d/ispchoose.json $(1)/usr/share/rpcd/acl.d/
+	$(INSTALL_DIR) $(1)/www/luci-static/resources/view/ispchoose
+	$(INSTALL_DATA) ./htdocs/luci-static/resources/view/ispchoose/devices.js $(1)/www/luci-static/resources/view/ispchoose/
 	$(INSTALL_DIR) $(1)/etc/rc.d
-	$(LN) ../init.d/devpin $(1)/etc/rc.d/S99devpin
-	$(LN) ../init.d/devpin $(1)/etc/rc.d/K10devpin
+	$(LN) ../init.d/ispchoose $(1)/etc/rc.d/S99ispchoose
+	$(LN) ../init.d/ispchoose $(1)/etc/rc.d/K10ispchoose
 endef
 
 define Package/$(PKG_NAME)/conffiles
-/etc/config/devpin
+/etc/config/ispchoose
 endef
 
 define Package/$(PKG_NAME)/postinst
 #!/bin/sh
 [ -n "$${IPKG_INSTROOT}" ] || {
-	[ -x /etc/init.d/devpin ] && /etc/init.d/devpin enable
-	[ -x /etc/init.d/devpin ] && /etc/init.d/devpin start >/dev/null 2>&1 || true
+	[ -x /etc/init.d/ispchoose ] && /etc/init.d/ispchoose enable
+	[ -x /etc/init.d/ispchoose ] && /etc/init.d/ispchoose start >/dev/null 2>&1 || true
 	rm -f /tmp/luci-indexcache.*
 	rm -rf /tmp/luci-modulecache/
 	/etc/init.d/rpcd reload 2>/dev/null
@@ -62,14 +62,14 @@ endef
 define Package/$(PKG_NAME)/prerm
 #!/bin/sh
 [ -z "$${IPKG_INSTROOT}" ] || exit 0
-if [ -x /usr/lib/devpin/apply.sh ]; then
-	/usr/lib/devpin/apply.sh clear || exit 1
-elif [ -x /etc/init.d/devpin ]; then
-	/etc/init.d/devpin stop || exit 1
+if [ -x /usr/lib/ispchoose/apply.sh ]; then
+	/usr/lib/ispchoose/apply.sh clear || exit 1
+elif [ -x /etc/init.d/ispchoose ]; then
+	/etc/init.d/ispchoose stop || exit 1
 else
-	/usr/sbin/nft delete table inet devpin || {
+	/usr/sbin/nft delete table inet ispchoose || {
 		tables=$$(/usr/sbin/nft list tables) || exit 1
-		if echo "$$tables" | grep -qx 'table inet devpin'; then exit 1; fi
+		if echo "$$tables" | grep -qx 'table inet ispchoose'; then exit 1; fi
 	}
 fi
 exit 0

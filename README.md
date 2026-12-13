@@ -1,4 +1,4 @@
-# luci-app-devpin — 设备选线
+# ispchoose — 设备选线
 
 在 LuCI 里找到一台局域网设备，从下拉框选一条 WAN 线路，就能按 MAC 地址固定出口。新建的 IPv4 连接立即生效。
 
@@ -24,7 +24,7 @@
 | 分流维度 | 语义 | 谁负责 |
 | --- | --- | --- |
 | 目的网段 | 访问哪里就选哪条线，例如访问电信 CDN 走电信 | `openwrt-isp-split` |
-| 来源设备 | 哪台设备发起连接就按它的绑定选线，例如电视盒子走联通 | `luci-app-devpin` |
+| 来源设备 | 哪台设备发起连接就按它的绑定选线，例如电视盒子走联通 | `ispchoose` |
 
 两个插件可以同时使用。以访问同一个电信 CDN 为例，钉在联通的电视盒子走联通，未钉线的设备按目的网段分流走电信。
 mwan3 已标记为旁路的流量仍然旁路。
@@ -45,33 +45,33 @@ mwan3 已标记为旁路的流量仍然旁路。
 ### 方式一：用 apk 安装本地包
 
 将安装包上传到路由器的 `/tmp/` 目录，在路由器上执行以下命令。
-`luci-app-devpin_<version>.apk` 是文件名占位符，请替换为实际文件名。
+`ispchoose_<version>.apk` 是文件名占位符，请替换为实际文件名。
 
 ```sh
-apk add '/tmp/luci-app-devpin_<version>.apk'
+apk add '/tmp/ispchoose_<version>.apk'
 ```
 
-安装脚本会启用并启动 devpin 服务，清理 LuCI 缓存并重新加载 rpcd。
+安装脚本会启用并启动 ispchoose 服务，清理 LuCI 缓存并重新加载 rpcd。
 
 ### 方式二：从源码手动安装
 
 将仓库中的 `root/` 和 `htdocs/` 上传到路由器上的同一目录，进入该目录后执行以下命令。
-如果已有 `/etc/config/devpin`，下面的命令会保留现有配置。
+如果已有 `/etc/config/ispchoose`，下面的命令会保留现有配置。
 
 ```sh
 apk add luci-base rpcd mwan3
-mkdir -p /usr/lib/devpin /usr/libexec/rpcd /usr/share/luci/menu.d \
-  /usr/share/rpcd/acl.d /www/luci-static/resources/view/devpin
-[ -f /etc/config/devpin ] || cp root/etc/config/devpin /etc/config/devpin
-cp root/etc/init.d/devpin /etc/init.d/
-cp root/usr/lib/devpin/apply.sh /usr/lib/devpin/
-cp root/usr/libexec/rpcd/luci.devpin /usr/libexec/rpcd/
-cp root/usr/share/luci/menu.d/luci-app-devpin.json /usr/share/luci/menu.d/
-cp root/usr/share/rpcd/acl.d/luci-app-devpin.json /usr/share/rpcd/acl.d/
-cp htdocs/luci-static/resources/view/devpin/devices.js /www/luci-static/resources/view/devpin/
-chmod 755 /etc/init.d/devpin /usr/lib/devpin/apply.sh /usr/libexec/rpcd/luci.devpin
-/etc/init.d/devpin enable
-/etc/init.d/devpin start
+mkdir -p /usr/lib/ispchoose /usr/libexec/rpcd /usr/share/luci/menu.d \
+  /usr/share/rpcd/acl.d /www/luci-static/resources/view/ispchoose
+[ -f /etc/config/ispchoose ] || cp root/etc/config/ispchoose /etc/config/ispchoose
+cp root/etc/init.d/ispchoose /etc/init.d/
+cp root/usr/lib/ispchoose/apply.sh /usr/lib/ispchoose/
+cp root/usr/libexec/rpcd/luci.ispchoose /usr/libexec/rpcd/
+cp root/usr/share/luci/menu.d/ispchoose.json /usr/share/luci/menu.d/
+cp root/usr/share/rpcd/acl.d/ispchoose.json /usr/share/rpcd/acl.d/
+cp htdocs/luci-static/resources/view/ispchoose/devices.js /www/luci-static/resources/view/ispchoose/
+chmod 755 /etc/init.d/ispchoose /usr/lib/ispchoose/apply.sh /usr/libexec/rpcd/luci.ispchoose
+/etc/init.d/ispchoose enable
+/etc/init.d/ispchoose start
 rm -f /tmp/luci-indexcache.*
 rm -rf /tmp/luci-modulecache/
 /etc/init.d/rpcd reload
@@ -109,7 +109,7 @@ rm -rf /tmp/luci-modulecache/
 
 ### 在 mwan3 判定之后选线
 
-插件创建独立的 nftables 表 `table inet devpin`，表内只有一条 `pin_lan` 链。
+插件创建独立的 nftables 表 `table inet ispchoose`，表内只有一条 `pin_lan` 链。
 链挂在 `prerouting`，优先级为 `-148`，排在 mwan3 的 `mangle+1`（`-149`）之后。
 这样，插件可以先检查 mwan3 的判定，再为已绑定的设备指定出口。
 
@@ -128,7 +128,7 @@ rm -rf /tmp/luci-modulecache/
 规则由插件生成，无需手动添加。
 
 ```nft
-table inet devpin {
+table inet ispchoose {
     chain pin_lan {
         type filter hook prerouting priority -148; policy accept;
 
@@ -148,9 +148,9 @@ table inet devpin {
 
 ### 配置与规则更新
 
-绑定和备注保存在 `/etc/config/devpin`。插件只读 mwan3 和 DHCP 的 UCI 配置，不会与 mwan3 同时写入同一份配置。
+绑定和备注保存在 `/etc/config/ispchoose`。插件只读 mwan3 和 DHCP 的 UCI 配置，不会与 mwan3 同时写入同一份配置。
 
-更新时，插件先生成整张 devpin 表，用 `nft -c` 预检。
+更新时，插件先生成整张 ispchoose 表，用 `nft -c` 预检。
 预检通过后，再用 `nft -f` 一次提交，原子替换整张表。
 
 ## 已知限制
@@ -177,12 +177,12 @@ table inet devpin {
 
 先改为“不钉”，确认原有路由能否访问光猫。
 如果解除绑定后恢复，检查 mwan3 是否已将光猫网段标为旁路。
-可运行 `nft list table inet devpin`，确认旁路判断位于 MAC 匹配之前。
+可运行 `nft list table inet ispchoose`，确认旁路判断位于 MAC 匹配之前。
 只有已带旁路标记的流量才会被这条判断跳过。
 
 ### 路由器重启后，绑定和备注还在吗？
 
-在。两者保存在 `/etc/config/devpin`。启用开机启动后，devpin 会在 mwan3 启动后根据保存的配置重建规则。
+在。两者保存在 `/etc/config/ispchoose`。启用开机启动后，ispchoose 会在 mwan3 启动后根据保存的配置重建规则。
 
 ## 兼容性
 

@@ -1,14 +1,14 @@
 {
-	"luci-app-devpin": {
+	"ispchoose": {
 		"description": "Device WAN line pinning",
 		"read": {
 			"ubus": {
-				"luci.devpin": [ "list" ]
+				"luci.ispchoose": [ "list" ]
 			}
 		},
 		"write": {
 			"ubus": {
-				"luci.devpin": [ "set_line", "set_note" ]
+				"luci.ispchoose": [ "set_line", "set_note" ]
 			}
 		}
 	}

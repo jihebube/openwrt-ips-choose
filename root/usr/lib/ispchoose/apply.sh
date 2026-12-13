@@ -1,8 +1,8 @@
 #!/bin/sh
-# luci-app-devpin nft compiler / applier.
+# ispchoose nft compiler / applier.
 #
 # Design constraints:
-#   - one independent table: inet devpin, one chain: pin_lan, priority -148
+#   - one independent table: inet ispchoose, one chain: pin_lan, priority -148
 #   - no map/vmap, one counted rule per pinned MAC
 #   - marks are discovered at runtime; never hard-code a WAN bit
 #   - the whole table is rebuilt and loaded in one nft transaction
@@ -11,11 +11,11 @@
 UCI=${UCI:-uci}
 IP=${IP:-ip}
 NFT=${NFT:-nft}
-NFT_FILE=${DEVPIN_NFT_FILE:-/tmp/devpin.nft}
-LOCK_FILE=${DEVPIN_LOCK:-/var/lock/devpin.lock}
+NFT_FILE=${ISPCHOOSE_NFT_FILE:-/tmp/ispchoose.nft}
+LOCK_FILE=${ISPCHOOSE_LOCK:-/var/lock/ispchoose.lock}
 MASK_DEFAULT=0x3f00
 
-log() { printf 'devpin: %s\n' "$*" >&2; }
+log() { printf 'ispchoose: %s\n' "$*" >&2; }
 
 lower() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
 
@@ -126,15 +126,15 @@ build_file() {
 	fi
 
 	comp=$(printf '0x%08x' "$(( (0xffffffff ^ $((mask))) & 0xffffffff ))")
-	lan=$($UCI -q get devpin.globals.lan_dev 2>/dev/null)
+	lan=$($UCI -q get ispchoose.globals.lan_dev 2>/dev/null)
 	[ -n "$lan" ] || lan=$($UCI -q get network.lan.device 2>/dev/null)
 	[ -n "$lan" ] || lan=br-lan
 
-	config=$($UCI show devpin 2>/dev/null) || {
-		log "uci show devpin failed"
+	config=$($UCI show ispchoose 2>/dev/null) || {
+		log "uci show ispchoose failed"
 		return 1
 	}
-	sections=$(printf '%s\n' "$config" | sed -n 's/^devpin\.\([^.=]*\)=device$/\1/p')
+	sections=$(printf '%s\n' "$config" | sed -n 's/^ispchoose\.\([^.=]*\)=device$/\1/p')
 	seen_macs=
 
 	d=${out%/*}
@@ -142,9 +142,9 @@ build_file() {
 	mkdir -p "$d" 2>/dev/null
 
 	{
-		printf 'table inet devpin\n'
-		printf 'flush table inet devpin\n'
-		printf 'table inet devpin {\n'
+		printf 'table inet ispchoose\n'
+		printf 'flush table inet ispchoose\n'
+		printf 'table inet ispchoose {\n'
 		printf '    chain pin_lan {\n'
 		printf '        type filter hook prerouting priority -148; policy accept;\n'
 		printf '\n'
@@ -153,8 +153,8 @@ build_file() {
 		printf '        fib daddr type { local, broadcast, multicast } return\n'
 		printf '        meta mark & %s == %s return\n' "$mask" "$mask"
 		for sec in $sections; do
-			mac=$($UCI -q get "devpin.$sec.mac" 2>/dev/null)
-			line=$($UCI -q get "devpin.$sec.line" 2>/dev/null)
+			mac=$($UCI -q get "ispchoose.$sec.mac" 2>/dev/null)
+			line=$($UCI -q get "ispchoose.$sec.line" 2>/dev/null)
 			[ "$line" = "none" ] && line=
 			[ -n "$line" ] || continue
 			mac=$(lower "$mac")
@@ -182,7 +182,7 @@ build_file() {
 }
 
 acquire_lock() {
-	[ "${DEVPIN_LOCKED:-0}" = "1" ] && return 0
+	[ "${ISPCHOOSE_LOCKED:-0}" = "1" ] && return 0
 	d=${LOCK_FILE%/*}
 	[ "$d" = "$LOCK_FILE" ] && d=.
 	mkdir -p "$d" 2>/dev/null
@@ -195,11 +195,11 @@ acquire_lock() {
 
 do_clear() {
 	local error tables
-	error=$($NFT delete table inet devpin 2>&1) || {
+	error=$($NFT delete table inet ispchoose 2>&1) || {
 		# Only a successful inventory can confirm that the table is absent.
 		if ! tables=$($NFT list tables) ||
-		   printf '%s\n' "$tables" | grep -Eq '^table[[:space:]]+inet[[:space:]]+devpin([[:space:]]|$)'; then
-			log "cannot delete table inet devpin: $error"
+		   printf '%s\n' "$tables" | grep -Eq '^table[[:space:]]+inet[[:space:]]+ispchoose([[:space:]]|$)'; then
+			log "cannot delete table inet ispchoose: $error"
 			return 1
 		fi
 	}
@@ -208,7 +208,7 @@ do_clear() {
 
 do_apply() {
 	local enabled tmp
-	enabled=$($UCI -q get devpin.globals.enabled 2>/dev/null)
+	enabled=$($UCI -q get ispchoose.globals.enabled 2>/dev/null)
 	if [ "$enabled" = "0" ]; then
 		do_clear || return 1
 		printf '%s\n' disabled

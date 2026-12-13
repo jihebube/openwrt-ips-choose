@@ -1,13 +1,13 @@
 {
-	"admin/network/devpin": {
+	"admin/network/ispchoose": {
 		"title": "设备选线",
 		"order": 30,
 		"action": {
 			"type": "view",
-			"path": "devpin/devices"
+			"path": "ispchoose/devices"
 		},
 		"depends": {
-			"acl": [ "luci-app-devpin" ]
+			"acl": [ "ispchoose" ]
 		}
 	}
 }

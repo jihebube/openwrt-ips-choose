@@ -1,5 +1,5 @@
 #!/bin/sh
-# luci-app-devpin build-host self test.
+# ispchoose build-host self test.
 # This test never touches the production router or the host network stack.
 
 set -u
@@ -7,9 +7,9 @@ set -u
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TESTS="$ROOT/tests"
 FIX="$TESTS/fixtures/base"
-BACKEND="$ROOT/root/usr/libexec/rpcd/luci.devpin"
-APPLY="$ROOT/root/usr/lib/devpin/apply.sh"
-VIEW="$ROOT/htdocs/luci-static/resources/view/devpin/devices.js"
+BACKEND="$ROOT/root/usr/libexec/rpcd/luci.ispchoose"
+APPLY="$ROOT/root/usr/lib/ispchoose/apply.sh"
+VIEW="$ROOT/htdocs/luci-static/resources/view/ispchoose/devices.js"
 TMP="$TESTS/tmp/selftest.$$"
 PASS=0
 FAIL=0
@@ -22,20 +22,20 @@ export PATH="$TESTS/mock:$TESTS/lib:$PATH"
 export JSHN_SH="$TESTS/lib/jshn.sh"
 export UCI="$TESTS/mock/uci"
 export IP="$TESTS/mock/ip"
-export DEVPIN_APPLY="$APPLY"
+export ISPCHOOSE_APPLY="$APPLY"
 export NFT="$TESTS/mock/nft"
-export DEVPIN_LEASES="$FIX/dhcp.leases"
-export DEVPIN_NFT_FILE="$TMP/devpin.nft"
-export DEVPIN_LOCK="$TMP/devpin.lock"
+export ISPCHOOSE_LEASES="$FIX/dhcp.leases"
+export ISPCHOOSE_NFT_FILE="$TMP/ispchoose.nft"
+export ISPCHOOSE_LOCK="$TMP/ispchoose.lock"
 export DEVPTEST_NFT_APPLIED="$TMP/nft.applied"
 export DEVPTEST_NFT_LOG="$TMP/nft.log"
 export DEVPTEST_IP_RULE="$FIX/ip-rule"
 export DEVPTEST_ROUTE_DIR="$FIX/route"
 export DEVPTEST_NEIGH="$FIX/ip-neigh"
 export DEVPTEST_UCI_DIR="$TMP/case"
-export DEVPIN_DEBUG_KEEP=0
+export ISPCHOOSE_DEBUG_KEEP=0
 
-cleanup() { [ "${DEVPIN_DEBUG_KEEP:-0}" = "1" ] || rm -rf "$TMP"; rmdir "$TESTS/tmp" 2>/dev/null || true; }
+cleanup() { [ "${ISPCHOOSE_DEBUG_KEEP:-0}" = "1" ] || rm -rf "$TMP"; rmdir "$TESTS/tmp" 2>/dev/null || true; }
 trap cleanup EXIT
 
 pass() { PASS=$((PASS + 1)); printf '[PASS] %s\n' "$1"; }
@@ -46,9 +46,9 @@ new_case() {
 	CASE="$TMP/$1"
 	rm -rf "$CASE"
 	mkdir -p "$CASE"
-	cp "$FIX/dhcp" "$FIX/network" "$FIX/mwan3" "$FIX/devpin" "$CASE/"
+	cp "$FIX/dhcp" "$FIX/network" "$FIX/mwan3" "$FIX/ispchoose" "$CASE/"
 	export DEVPTEST_UCI_DIR="$CASE"
-	rm -f "$TMP/devpin.nft" "$TMP/nft.applied" "$TMP/nft.log"
+	rm -f "$TMP/ispchoose.nft" "$TMP/nft.applied" "$TMP/nft.log"
 	unset DEVPTEST_NFT_FAIL 2>/dev/null || true
 }
 
@@ -80,7 +80,7 @@ run_call() {
 	return "$rc"
 }
 
-printf 'luci-app-devpin selftest\n'
+printf 'ispchoose selftest\n'
 printf 'root=%s\n' "$ROOT"
 printf 'tmp=%s\n' "$TMP"
 printf 'nft=%s\n' "$(/usr/sbin/nft --version 2>&1 | head -n 1)"
@@ -340,7 +340,7 @@ fi
 
 rm -f "$TMP/t9-no.nft" "$TMP/t9.applied"
 DEVPTEST_IP_RULE="$FIX/ip-rule-empty" DEVPTEST_NFT_APPLIED="$TMP/t9.applied" \
-	DEVPIN_NFT_FILE="$TMP/t9-no.nft" DEVPIN_LOCK="$TMP/t9.lock" \
+	ISPCHOOSE_NFT_FILE="$TMP/t9-no.nft" ISPCHOOSE_LOCK="$TMP/t9.lock" \
 	busybox sh "$APPLY" apply >"$TMP/t9b.out" 2>"$TMP/t9b.err"
 rc=$?
 printf 'all-lines-missing apply exit=%s\n' "$rc"
@@ -355,9 +355,9 @@ fi
 # ---------------------------------------------------------------- test 10
 section '10. nft generator: 3 bindings, both marks and MMX_DEFAULT bypass'
 new_case t10
-cp "$FIX/devpin3" "$CASE/devpin"
+cp "$FIX/ispchoose3" "$CASE/ispchoose"
 rm -f "$TMP/t10.nft" "$TMP/t10.applied"
-DEVPIN_NFT_FILE="$TMP/t10.nft" DEVPTEST_NFT_APPLIED="$TMP/t10.applied" \
+ISPCHOOSE_NFT_FILE="$TMP/t10.nft" DEVPTEST_NFT_APPLIED="$TMP/t10.applied" \
 	busybox sh "$APPLY" generate >"$TMP/t10.out" 2>"$TMP/t10.err"
 rc=$?
 printf 'generate exit=%s\n' "$rc"
@@ -410,9 +410,9 @@ perl -MJSON::PP -0777 -e '
 rc=$?
 cat "$TMP/t11-line.check"
 [ "$rc" -eq 0 ] && pass 'set_line success' || fail 'set_line success'
-line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get devpin.d_02000000000b.line 2>/dev/null)
+line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get ispchoose.d_02000000000b.line 2>/dev/null)
 printf 'persisted 0b line=%s\n' "$line"
-[ "$line" = "wan" ] && pass 'set_line persisted to devpin UCI' || fail 'set_line persisted to devpin UCI'
+[ "$line" = "wan" ] && pass 'set_line persisted to ispchoose UCI' || fail 'set_line persisted to ispchoose UCI'
 grep -q '02:00:00:00:00:0b' "$TMP/nft.applied" && pass 'set_line generated nft for MAC' || fail 'set_line generated nft for MAC'
 cmp -s "$CASE/mwan3" "$TMP/t11.mwan3.before" && cmp -s "$CASE/dhcp" "$TMP/t11.dhcp.before" \
 	&& pass 'mwan3/dhcp UCI untouched' || fail 'mwan3/dhcp UCI untouched'
@@ -430,7 +430,7 @@ cat "$TMP/t11-conflict.check"
 
 run_call set_line '{"mac":"02:00:00:00:00:0b","line":"none","expect":"wan"}' "$TMP/t11-unpin.json"
 cat "$TMP/t11-unpin.json"
-line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get devpin.d_02000000000b.line 2>/dev/null)
+line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get ispchoose.d_02000000000b.line 2>/dev/null)
 printf 'after unpin 0b line=[%s]\n' "$line"
 [ -z "$line" ] && pass 'unpin removes line option' || fail 'unpin removes line option'
 
@@ -446,15 +446,15 @@ perl -MJSON::PP -0777 -e '
 ' "$TMP/t11-fail.json" >"$TMP/t11-fail.check" 2>&1
 rc=$?
 cat "$TMP/t11-fail.check"
-line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get devpin.d_02000000000c.line 2>/dev/null)
+line=$(UCI="$TESTS/mock/uci" DEVPTEST_UCI_DIR="$CASE" "$TESTS/mock/uci" -q get ispchoose.d_02000000000c.line 2>/dev/null)
 printf 'after failed apply 0c line=[%s]\n' "$line"
 [ "$rc" -eq 0 ] && [ -z "$line" ] && pass 'failed apply rolls back UCI' || fail 'failed apply rolls back UCI'
 
 # ---------------------------------------------------------------- test 12
 section '12. syntax and JSON file checks'
-for f in "$ROOT/root/usr/libexec/rpcd/luci.devpin" \
-	"$ROOT/root/usr/lib/devpin/apply.sh" \
-	"$ROOT/root/etc/init.d/devpin" \
+for f in "$ROOT/root/usr/libexec/rpcd/luci.ispchoose" \
+	"$ROOT/root/usr/lib/ispchoose/apply.sh" \
+	"$ROOT/root/etc/init.d/ispchoose" \
 	"$TESTS/mock/uci" "$TESTS/mock/ip" "$TESTS/mock/nft" \
 	"$TESTS/lib/jshn" "$TESTS/lib/jshn.sh" "$TESTS/selftest.sh"; do
 	if busybox sh -n "$f"; then
@@ -465,8 +465,8 @@ for f in "$ROOT/root/usr/libexec/rpcd/luci.devpin" \
 		FAIL=$((FAIL + 1))
 	fi
 done
-for f in "$ROOT/root/usr/share/luci/menu.d/luci-app-devpin.json" \
-	"$ROOT/root/usr/share/rpcd/acl.d/luci-app-devpin.json"; do
+for f in "$ROOT/root/usr/share/luci/menu.d/ispchoose.json" \
+	"$ROOT/root/usr/share/rpcd/acl.d/ispchoose.json"; do
 	if perl -MJSON::PP -0777 -e 'decode_json(<>);' "$f"; then
 		printf '[PASS] JSON %s\n' "${f#$ROOT/}"
 		PASS=$((PASS + 1))
@@ -478,17 +478,17 @@ done
 
 # ---------------------------------------------------------------- test 12b
 section '12b. packaging: rc.d symlinks in install, prerm clears before deleting'
-if grep -q 'rc\.d/S99devpin' "$ROOT/Makefile" && \
-	grep -q 'rc\.d/K10devpin' "$ROOT/Makefile" && \
-	grep -q '\.\./init\.d/devpin' "$ROOT/Makefile"; then
-	printf 'ok: Makefile installs ../init.d/devpin as S99devpin and K10devpin\n'
+if grep -q 'rc\.d/S99ispchoose' "$ROOT/Makefile" && \
+	grep -q 'rc\.d/K10ispchoose' "$ROOT/Makefile" && \
+	grep -q '\.\./init\.d/ispchoose' "$ROOT/Makefile"; then
+	printf 'ok: Makefile installs ../init.d/ispchoose as S99ispchoose and K10ispchoose\n'
 	pass 'Makefile rc.d enable/disable symlinks'
 else
-	printf 'Makefile does not install rc.d/S99devpin and K10devpin\n'
+	printf 'Makefile does not install rc.d/S99ispchoose and K10ispchoose\n'
 	fail 'Makefile rc.d enable/disable symlinks'
 fi
 clear_line=$(grep -n 'apply\.sh clear' "$ROOT/Makefile" | head -n 1 | cut -d: -f1)
-delete_line=$(grep -n 'nft delete table inet devpin' "$ROOT/Makefile" | head -n 1 | cut -d: -f1)
+delete_line=$(grep -n 'nft delete table inet ispchoose' "$ROOT/Makefile" | head -n 1 | cut -d: -f1)
 printf 'prerm: apply.sh clear at line %s, nft delete at line %s\n' "${clear_line:-none}" "${delete_line:-none}"
 if [ -n "$clear_line" ] && [ -n "$delete_line" ] && [ "$clear_line" -lt "$delete_line" ]; then
 	pass 'prerm clears nft table before deleting it'
@@ -564,14 +564,14 @@ new_case errors
 cat >"$TMP/uci-fault" <<'EOF'
 #!/bin/sh
 case "$*" in
-	"show devpin"|"-q delete devpin.d_02000000000a.line") exit 1 ;;
+	"show ispchoose"|"-q delete ispchoose.d_02000000000a.line") exit 1 ;;
 esac
 exec "$REAL_UCI" "$@"
 EOF
 chmod +x "$TMP/uci-fault"
 export REAL_UCI="$UCI"
 if ! UCI="$TMP/uci-fault" busybox sh "$APPLY" apply 2>"$TMP/error" &&
-	grep -q 'uci show devpin failed' "$TMP/error" && [ ! -e "$DEVPIN_NFT_FILE" ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
+	grep -q 'uci show ispchoose failed' "$TMP/error" && [ ! -e "$ISPCHOOSE_NFT_FILE" ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
 	pass 'uci show failure prevents loading and caching'
 else
 	fail 'uci show failure prevents loading and caching'
@@ -579,19 +579,19 @@ fi
 UCI="$TMP/uci-fault" run_call set_line '{"mac":"02:00:00:00:00:0a","line":"none","expect":"wan"}' "$TMP/unpin.json"
 cat "$TMP/unpin.json"
 if perl -MJSON::PP -0777 -e 'my $j=decode_json(<>); die unless $j->{ok} == 0 && $j->{err} eq "uci_failed"' "$TMP/unpin.json" &&
-	[ "$("$UCI" get devpin.d_02000000000a.line)" = wan ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
+	[ "$("$UCI" get ispchoose.d_02000000000a.line)" = wan ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
 	pass 'unpin delete failure returns RPC error and preserves binding'
 else
 	fail 'unpin delete failure returns RPC error and preserves binding'
 fi
-sed -i '/option mac/d' "$CASE/devpin"
-if ! busybox sh "$APPLY" apply && [ ! -e "$DEVPIN_NFT_FILE" ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
+sed -i '/option mac/d' "$CASE/ispchoose"
+if ! busybox sh "$APPLY" apply && [ ! -e "$ISPCHOOSE_NFT_FILE" ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ]; then
 	pass 'line without MAC rejected'
 else
 	fail 'line without MAC rejected'
 fi
-sed -i '/^config device/,$d' "$CASE/devpin"
-if busybox sh "$APPLY" apply && [ -s "$DEVPTEST_NFT_APPLIED" ] && ! grep -q 'ether saddr' "$DEVPIN_NFT_FILE"; then
+sed -i '/^config device/,$d' "$CASE/ispchoose"
+if busybox sh "$APPLY" apply && [ -s "$DEVPTEST_NFT_APPLIED" ] && ! grep -q 'ether saddr' "$ISPCHOOSE_NFT_FILE"; then
 	pass 'zero devices loads an empty table'
 else
 	fail 'zero devices loads an empty table'
@@ -604,7 +604,7 @@ PATH="$TMP:$PATH" busybox sh "$APPLY" apply >"$TMP/cache.log" 2>&1
 rc=$?
 cat "$TMP/cache.log"
 if [ "$rc" = 0 ] && grep -q warn "$TMP/cache.log" && [ -s "$DEVPTEST_NFT_APPLIED" ] &&
-	[ -z "$(find "$TMP" -name 'devpin.nft.tmp.*')" ]; then
+	[ -z "$(find "$TMP" -name 'ispchoose.nft.tmp.*')" ]; then
 	pass 'cache rename failure after load warns, cleans up and succeeds'
 else
 	fail 'cache rename failure after load warns, cleans up and succeeds'
@@ -612,13 +612,13 @@ fi
 
 cat >"$TMP/mv" <<'EOF'
 #!/bin/sh
-[ "$2" = "$DEVPIN_NFT_FILE" ] && exit 1
+[ "$2" = "$ISPCHOOSE_NFT_FILE" ] && exit 1
 exec /bin/mv "$@"
 EOF
 PATH="$TMP:$PATH" run_call set_line '{"mac":"02:00:00:00:00:0b","line":"wan","expect":"none"}' "$TMP/cache.json"
 if perl -MJSON::PP -0777 -e 'my $j=decode_json(<>); die unless $j->{ok} && $j->{applied}' "$TMP/cache.json" &&
-	grep -q 'devpin: warn:' "$TMP/cache.json.err" && grep -q '02:00:00:00:00:0b' "$DEVPTEST_NFT_APPLIED" &&
-	[ "$("$UCI" get devpin.d_02000000000b.line)" = wan ]; then
+	grep -q 'ispchoose: warn:' "$TMP/cache.json.err" && grep -q '02:00:00:00:00:0b' "$DEVPTEST_NFT_APPLIED" &&
+	[ "$("$UCI" get ispchoose.d_02000000000b.line)" = wan ]; then
 	pass 'cache failure preserves RPC success and committed line'
 else
 	fail 'cache failure preserves RPC success and committed line'
@@ -628,22 +628,22 @@ new_case clear
 cat >"$TMP/nft-delete" <<'EOF'
 #!/bin/sh
 case "$*" in
-	'delete table inet devpin') echo 'mock delete failed' >&2; exit 1 ;;
+	'delete table inet ispchoose') echo 'mock delete failed' >&2; exit 1 ;;
 	'list tables') echo "table inet $TABLE" ;;
 	*) exit 1 ;;
 esac
 EOF
 chmod +x "$TMP/nft-delete"
-touch "$DEVPIN_NFT_FILE"
-if TABLE=other NFT="$TMP/nft-delete" busybox sh "$APPLY" clear && [ ! -e "$DEVPIN_NFT_FILE" ]; then
+touch "$ISPCHOOSE_NFT_FILE"
+if TABLE=other NFT="$TMP/nft-delete" busybox sh "$APPLY" clear && [ ! -e "$ISPCHOOSE_NFT_FILE" ]; then
 	pass 'confirmed absent table clears successfully'
 else
 	fail 'confirmed absent table clears successfully'
 fi
-sed -i "s/enabled '1'/enabled '0'/" "$CASE/devpin"
-touch "$DEVPIN_NFT_FILE"
-if ! TABLE=devpin NFT="$TMP/nft-delete" busybox sh "$APPLY" clear &&
-	! TABLE=devpin NFT="$TMP/nft-delete" busybox sh "$APPLY" apply && [ -e "$DEVPIN_NFT_FILE" ]; then
+sed -i "s/enabled '1'/enabled '0'/" "$CASE/ispchoose"
+touch "$ISPCHOOSE_NFT_FILE"
+if ! TABLE=ispchoose NFT="$TMP/nft-delete" busybox sh "$APPLY" clear &&
+	! TABLE=ispchoose NFT="$TMP/nft-delete" busybox sh "$APPLY" apply && [ -e "$ISPCHOOSE_NFT_FILE" ]; then
 	pass 'clear and disabled apply propagate delete failure'
 else
 	fail 'clear and disabled apply propagate delete failure'
@@ -651,7 +651,7 @@ fi
 run_call set_line '{"mac":"02:00:00:00:00:0b","line":"wan","expect":"none"}' "$TMP/disabled.json"
 cat "$TMP/disabled.json"
 if perl -MJSON::PP -0777 -e 'use utf8; my $j=decode_json(<>); die unless $j->{ok} && defined $j->{applied} && !$j->{applied} && $j->{msg} eq "已保存，插件当前处于停用状态，启用后生效"' "$TMP/disabled.json" &&
-	[ "$("$UCI" get devpin.d_02000000000b.line)" = wan ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ] &&
+	[ "$("$UCI" get ispchoose.d_02000000000b.line)" = wan ] && [ ! -e "$DEVPTEST_NFT_APPLIED" ] &&
 	grep -q 'if (!res.applied)' "$VIEW"; then
 	pass 'disabled save persists and reports applied=0 with toast message'
 else
@@ -669,16 +669,16 @@ INSTALL_DATA = install -m644
 LN = ln -sf
 include Makefile
 stage:
-	$(call Package/luci-app-devpin/install,$(DEST))
-	@test "$(Package/luci-app-devpin/conffiles)" = /etc/config/devpin
+	$(call Package/ispchoose/install,$(DEST))
+	@test "$(Package/ispchoose/conffiles)" = /etc/config/ispchoose
 EOF
 dest="$TMP/stage"
 if make -s -C "$ROOT" -f "$TMP/install.mk" TOPDIR="$TMP/sdk" INCLUDE_DIR="$TMP/sdk" DEST="$dest" stage &&
-	[ -x "$dest/usr/lib/devpin/apply.sh" ] && [ -x "$dest/etc/init.d/devpin" ] &&
-	[ -x "$dest/usr/libexec/rpcd/luci.devpin" ] && [ -f "$dest/etc/config/devpin" ] &&
-	[ "$(readlink "$dest/etc/rc.d/S99devpin")" = ../init.d/devpin ] &&
-	[ "$(readlink "$dest/etc/rc.d/K10devpin")" = ../init.d/devpin ] &&
-	cmp "$VIEW" "$dest/www/luci-static/resources/view/devpin/devices.js"; then
+	[ -x "$dest/usr/lib/ispchoose/apply.sh" ] && [ -x "$dest/etc/init.d/ispchoose" ] &&
+	[ -x "$dest/usr/libexec/rpcd/luci.ispchoose" ] && [ -f "$dest/etc/config/ispchoose" ] &&
+	[ "$(readlink "$dest/etc/rc.d/S99ispchoose")" = ../init.d/ispchoose ] &&
+	[ "$(readlink "$dest/etc/rc.d/K10ispchoose")" = ../init.d/ispchoose ] &&
+	cmp "$VIEW" "$dest/www/luci-static/resources/view/ispchoose/devices.js"; then
 	pass 'install recipe stages executables, view, rc links and conffiles'
 else
 	fail 'install recipe stages executables, view, rc links and conffiles'
