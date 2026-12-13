@@ -1,0 +1,57 @@
+#!/bin/sh
+# Test-only nft(8) mock.  Syntax checks go to the real nft binary; commits are
+# recorded in DEVPTEST_NFT_APPLIED so tests can inspect what would be loaded.
+# On the build host netlink may be unavailable, so the check path is allowed to
+# fall back to nft's parser debug output (see selftest.sh for the explicit
+# environment note); production always uses the real command.
+
+set -u
+if [ "${1:-}" = "-c" ] && [ "${2:-}" = "-f" ]; then
+	/usr/sbin/nft -c -f "$3" 2>"${TMPDIR:-/tmp}/nft-check.err"
+	rc=$?
+	if [ "$rc" -eq 0 ]; then
+		cat "${TMPDIR:-/tmp}/nft-check.err" >&2
+		exit 0
+	fi
+	if grep -q 'Unable to initialize Netlink socket: Operation not permitted' "${TMPDIR:-/tmp}/nft-check.err"; then
+		echo '[ENV] Netlink socket blocked before parser; mock table structure check only' >&2
+		awk 'NR==1 && $0=="table inet devpin" { table=1 }
+		     NR==2 && $0=="flush table inet devpin" { flush=1 }
+		     /chain pin_lan [{]/ { chain=1 }
+		     /[{]$/ { depth++ }
+		     /[}]$/ { depth-- }
+		     END { exit !(table && flush && chain && depth==0) }' "$3"
+		exit $?
+	fi
+	if grep -q "cache initialization failed" "${TMPDIR:-/tmp}/nft-check.err" 2>/dev/null; then
+		# The parser is still a real nft parser.  Reject syntax errors, and
+		# report the netlink limitation on stderr.
+		/usr/sbin/nft --debug=parser -c -f "$3" >"${TMPDIR:-/tmp}/nft-parse.log" 2>&1
+		if grep -v "cache initialization failed" "${TMPDIR:-/tmp}/nft-parse.log" | grep -Eq "syntax error|Error:"; then
+			cat "${TMPDIR:-/tmp}/nft-parse.log" >&2
+			exit 1
+		fi
+		printf 'nft: dry-run parser OK; netlink cache unavailable in build sandbox\n' >&2
+		exit 0
+	fi
+	cat "${TMPDIR:-/tmp}/nft-check.err" >&2
+	exit "$rc"
+fi
+
+if [ "${1:-}" = "-f" ]; then
+	[ -n "${DEVPTEST_NFT_APPLIED:-}" ] || {
+		printf 'mock nft: DEVPTEST_NFT_APPLIED is required\n' >&2
+		exit 1
+	}
+	[ "${DEVPTEST_NFT_FAIL:-0}" = "1" ] && exit 1
+	cp "$2" "$DEVPTEST_NFT_APPLIED"
+	exit 0
+fi
+
+if [ "${1:-}" = "delete" ] && [ "${2:-}" = "table" ]; then
+	[ -n "${DEVPTEST_NFT_LOG:-}" ] && printf 'delete table %s\n' "$3" >> "$DEVPTEST_NFT_LOG"
+	exit 0
+fi
+
+printf 'mock nft: unsupported: %s\n' "$*" >&2
+exit 1

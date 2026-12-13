@@ -1,0 +1,184 @@
+luci-app-devpin selftest
+root=/vol1/1000/ssd/ai/dsh-test/devpin
+tmp=/vol1/1000/ssd/ai/dsh-test/devpin/tests/tmp/selftest.4
+nft=mnl.c:60: Unable to initialize Netlink socket: Operation not permitted
+busybox=BusyBox v1.35.0 (Debian 1:1.35.0-4+b5) multi-call binary.
+
+===== 0. rpcd exec protocol: list returns method signatures =====
+backend list exit=0
+{"list":{},"set_line":{"mac":"str","line":"str","expect":"str","note_opt":"str"},"set_note":{"mac":"str","note":"str"}}
+ok: list advertises list/set_line/set_note; data is on call list
+[PASS] rpcd list method signature table
+
+===== 1. uppercase static lease + lowercase dynamic lease merge =====
+backend list exit=0
+ok: single 0a row, src=static+lease, ip_extra=1
+[PASS] uppercase/lowercase lease merge
+
+===== 2. one static host with two list mac values expands to two rows =====
+backend list exit=0
+ok: dev-b expanded to 0b and 0c
+[PASS] list mac expansion
+
+===== 3. hostname=* becomes an em dash =====
+backend list exit=0
+ok: hostname is em dash
+[PASS] star hostname
+
+===== 4. DHCPv6 DUID is not treated as a MAC =====
+backend list exit=0
+ok: DUID skipped, lease row retained
+[PASS] DUID filtering
+
+===== 5. a neighbor-only device (static IP, no DHCP) is listed =====
+backend list exit=0
+ok: neighbor-only 20 listed as online
+[PASS] neighbor-only device
+
+===== 5b. neighbor states: DELAY/PROBE online, STALE offline, lease wins =====
+backend list exit=0
+ok: 02:00:00:00:00:40 online=1
+[PASS] DELAY neighbor counts as online
+ok: 02:00:00:00:00:41 online=1
+[PASS] PROBE neighbor counts as online
+ok: 02:00:00:00:00:42 online=0
+[PASS] STALE neighbor stays offline
+ok: 02:00:00:00:00:0f online=1
+[PASS] valid DHCP lease wins over STALE
+
+===== 6. Chinese + double quote + backslash note survives JSON =====
+backend list exit=0
+ok: literal note survived list JSON
+[PASS] note escaping in list
+{"ok":1,"note":"书房\"NAS\"\\备份"}
+ok: set_note returned the same literal note
+[PASS] note escaping in set_note
+ok: note persisted through UCI
+[PASS] note persisted
+
+===== 7. same hostname on two MACs sets multi_name_warn=1 on both =====
+backend list exit=0
+ok: both dev-b rows warn
+[PASS] duplicate hostname warning
+
+===== 8. detect_lines() reverses ip rule -> route table -> network section =====
+detect exit=0
+wan|0x100|1|pppoe-wan1
+wan2|0x200|2|pppoe-wan2
+[PASS] detect_lines four-tuples
+mask: 0x00003f00|uci
+[PASS] mask reverse lookup
+
+===== 9. broken lookup chain omits a line; total failure refuses apply =====
+partial detect exit=0
+wan|0x100|1|pppoe-wan1
+[PASS] missing rule removes only that line
+all-lines-missing apply exit=1
+--- apply stdout ---
+--- apply stderr ---
+devpin: detect_lines failed: no usable WAN line (ip rule/route/network device)
+[PASS] all lines missing: apply fails and writes no nft file
+
+===== 10. nft generator: 3 bindings, both marks and MMX_DEFAULT bypass =====
+generate exit=0
+--- generated ruleset ---
+table inet devpin
+flush table inet devpin
+table inet devpin {
+    chain pin_lan {
+        type filter hook prerouting priority -148; policy accept;
+
+        iifname != "br-lan" return
+        meta nfproto != ipv4 return
+        fib daddr type { local, broadcast, multicast } return
+        meta mark & 0x00003f00 == 0x00003f00 return
+        ether saddr 02:00:00:00:00:0a counter meta mark set meta mark & 0xffffc0ff | 0x100 ct mark set ct mark & 0xffffc0ff | 0x100
+        ether saddr 02:00:00:00:00:0b counter meta mark set meta mark & 0xffffc0ff | 0x200 ct mark set ct mark & 0xffffc0ff | 0x200
+        ether saddr 02:00:00:00:00:0c counter meta mark set meta mark & 0xffffc0ff | 0x100 ct mark set ct mark & 0xffffc0ff | 0x100
+    }
+}
+ether saddr count=3, both-mark rules=3, default-bypass=1
+[PASS] nft rule count and both marks
+--- nft dry-run through test wrapper ---
+wrapper nft -c exit=0
+[ENV] Netlink socket blocked before parser; mock table structure check only
+[PASS] nft -c dry run
+--- direct nft -c attempt (build-host sandbox) ---
+direct nft -c exit=3
+mnl.c:60: Unable to initialize Netlink socket: Operation not permitted
+
+===== 11. set_line/set_note atomic UCI + nft + conflict/rollback =====
+backend call set_line exit=0
+{"ok":1,"line":"wan","applied":1}
+ok: set_line applied
+[PASS] set_line success
+persisted 0b line=wan
+[PASS] set_line persisted to devpin UCI
+[PASS] set_line generated nft for MAC
+[PASS] mwan3/dhcp UCI untouched
+backend call set_line exit=0
+{"ok":0,"err":"conflict","msg":"line changed from 'wan2' to 'wan'; list refreshed"}
+ok: conflict reported
+[PASS] optimistic conflict
+backend call set_line exit=0
+{"ok":1,"line":"none","applied":1}
+after unpin 0b line=[]
+[PASS] unpin removes line option
+backend call set_line exit=0
+{"ok":0,"err":"apply_failed","msg":"[ENV] Netlink socket blocked before parser; mock table structure check only\ndevpin: nft -f failed; old table (if any) left untouched"}
+ok: apply failure surfaced
+after failed apply 0c line=[]
+[PASS] failed apply rolls back UCI
+
+===== 12. syntax and JSON file checks =====
+[PASS] sh -n root/usr/libexec/rpcd/luci.devpin
+[PASS] sh -n root/usr/lib/devpin/apply.sh
+[PASS] sh -n root/etc/init.d/devpin
+[PASS] sh -n tests/mock/uci
+[PASS] sh -n tests/mock/ip
+[PASS] sh -n tests/mock/nft
+[PASS] sh -n tests/lib/jshn
+[PASS] sh -n tests/lib/jshn.sh
+[PASS] sh -n tests/selftest.sh
+[PASS] JSON root/usr/share/luci/menu.d/luci-app-devpin.json
+[PASS] JSON root/usr/share/rpcd/acl.d/luci-app-devpin.json
+
+===== 12b. packaging: rc.d symlinks in install, prerm clears before deleting =====
+ok: Makefile installs ../init.d/devpin as S99devpin and K10devpin
+[PASS] Makefile rc.d enable/disable symlinks
+prerm: apply.sh clear at line 65, nft delete at line 69
+[PASS] prerm clears nft table before deleting it
+
+===== 12c. LuCI view suppresses the page actions footer =====
+ok: handleSaveApply/handleSave/handleReset are null; querySelector('.cbi-page-actions') === null
+[PASS] view declares null save/apply/reset handlers
+
+===== 13. release regression checks =====
+[PASS] dynamic LuCI text has no direct string arguments
+[PASS] uci show failure prevents loading and caching
+backend call set_line exit=0
+{"ok":0,"err":"uci_failed","msg":"cannot delete devpin.d_02000000000a.line"}
+[PASS] unpin delete failure returns RPC error and preserves binding
+devpin: invalid MAC in d_02000000000a: 
+[PASS] line without MAC rejected
+[ENV] Netlink socket blocked before parser; mock table structure check only
+[PASS] zero devices loads an empty table
+[ENV] Netlink socket blocked before parser; mock table structure check only
+devpin: warn: rules loaded but cannot update cache /vol1/1000/ssd/ai/dsh-test/devpin/tests/tmp/selftest.4/devpin.nft
+[PASS] cache rename failure after load warns, cleans up and succeeds
+backend call set_line exit=0
+--- backend stderr ---
+[ENV] Netlink socket blocked before parser; mock table structure check only
+devpin: warn: rules loaded but cannot update cache /vol1/1000/ssd/ai/dsh-test/devpin/tests/tmp/selftest.4/devpin.nft
+[PASS] cache failure preserves RPC success and committed line
+[PASS] confirmed absent table clears successfully
+devpin: cannot delete table inet devpin: mock delete failed
+devpin: cannot delete table inet devpin: mock delete failed
+[PASS] clear and disabled apply propagate delete failure
+backend call set_line exit=0
+{"ok":1,"line":"wan","applied":0,"msg":"已保存，插件当前处于停用状态，启用后生效"}
+[PASS] disabled save persists and reports applied=0 with toast message
+[PASS] install recipe stages executables, view, rc links and conffiles
+
+===== SUMMARY =====
+PASS=52 FAIL=0

@@ -1,0 +1,21 @@
+# 构建与临时产物
+*.log
+*.tar.gz
+*.ipk
+*.apk
+*.tmp
+/tmp/
+build_dir/
+staging_dir/
+
+# 测试临时目录
+tests/tmp/
+tests/out/
+
+# 编辑器
+*.swp
+*~
+.DS_Store
+
+# Codex / 智能体临时文件
+CODEX-FIX-LAST.md

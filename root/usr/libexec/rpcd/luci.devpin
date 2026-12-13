@@ -1,0 +1,599 @@
+#!/bin/sh
+# luci.devpin rpcd backend.
+#
+# Three RPC methods:
+#   list      -> lines + merged device table
+#   set_line  -> validate, stage devpin UCI, apply nft, commit (rollback on error)
+#   set_note  -> update only the note; never touches nft
+#
+# Only /etc/config/devpin is written.  mwan3 and dhcp are read-only.
+
+JSHN_SH=${JSHN_SH:-/usr/share/libubox/jshn.sh}
+. "$JSHN_SH"
+
+UCI=${UCI:-uci}
+IP=${IP:-ip}
+APPLY=${DEVPIN_APPLY:-/usr/lib/devpin/apply.sh}
+LEASES=${DEVPIN_LEASES:-/tmp/dhcp.leases}
+LOCK_FILE=${DEVPIN_LOCK:-/var/lock/devpin.lock}
+export UCI IP APPLY NFT DEVPIN_NFT_FILE DEVPIN_LOCK 2>/dev/null || :
+
+TAB=$(printf '\t')
+US=$(printf '\037')
+TMPROOT=
+
+lower() { printf '%s' "$1" | tr 'A-F' 'a-f'; }
+
+is_mac() {
+	case "$1" in
+		[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]:[0-9a-f][0-9a-f]) return 0 ;;
+	esac
+	return 1
+}
+
+cleanup() {
+	[ "${DEVPIN_DEBUG_KEEP:-0}" = "1" ] && return 0
+	[ -n "$TMPROOT" ] && rm -rf "$TMPROOT"
+}
+trap cleanup EXIT
+
+emit_error() {
+	json_init
+	json_add_int "ok" 0
+	json_add_string "err" "$1"
+	json_add_string "msg" "$2"
+	json_dump
+}
+
+get_lan_dev() {
+	local d
+	d=$($UCI -q get devpin.globals.lan_dev 2>/dev/null)
+	[ -n "$d" ] || d=$($UCI -q get network.lan.device 2>/dev/null)
+	[ -n "$d" ] || d=$($UCI -q get network.lan.ifname 2>/dev/null)
+	[ -n "$d" ] || d=br-lan
+	printf '%s\n' "$d"
+}
+
+collect_static() {
+	$UCI show dhcp 2>/dev/null | awk -F '=' '
+	function unq(s, q) {
+		q = sprintf("%c", 39)
+		sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s)
+		if (substr(s, 1, 1) == q && substr(s, length(s), 1) == q)
+			return substr(s, 2, length(s) - 2)
+		if (substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"")
+			return substr(s, 2, length(s) - 2)
+		return s
+	}
+	function splitv(s, a,   i, c, n, cur, qc) {
+		n = 0; cur = ""; qc = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (qc != "") {
+				if (c == qc) { a[++n] = cur; cur = ""; qc = "" }
+				else cur = cur c
+			}
+			else if (c == "\"" || c == sprintf("%c", 39)) { qc = c; cur = "" }
+			else if (c == " " || c == "\t") { if (cur != "") { a[++n] = cur; cur = "" } }
+			else cur = cur c
+		}
+		if (cur != "" || qc != "") a[++n] = cur
+		return n
+	}
+	function ismac(m, a, n, i) {
+		m = tolower(m)
+		if (length(m) != 17) return 0
+		n = split(m, a, ":")
+		if (n != 6) return 0
+		for (i = 1; i <= n; i++)
+			if (a[i] !~ /^[0-9a-f][0-9a-f]$/) return 0
+		return 1
+	}
+	function flush(   i, m) {
+		if (sec == "") return
+		for (i = 1; i <= nmac; i++) {
+			m = macs[i]
+			if (ismac(m))
+				printf "S\t%s\t%s\t%s\n", tolower(m), name, ip
+		}
+	}
+	BEGIN { OFS = "\t" }
+	{
+		eq = index($0, "=")
+		if (eq == 0) next
+		key = substr($0, 1, eq - 1)
+		val = substr($0, eq + 1)
+		if (key ~ /^dhcp\.[^.]+$/ && val == "host") {
+			flush()
+			sec = key
+			sub(/^dhcp\./, "", sec)
+			name = ""; ip = ""; nmac = 0
+			next
+		}
+		if (sec == "" || substr(key, 1, length("dhcp." sec ".")) != "dhcp." sec ".") next
+		prop = substr(key, length("dhcp." sec ".") + 1)
+		if (prop == "name") name = unq(val)
+		else if (prop == "ip") ip = unq(val)
+		else if (prop == "mac") {
+			n = splitv(val, tmp)
+			for (i = 1; i <= n; i++) macs[++nmac] = tmp[i]
+		}
+	}
+	END { flush() }
+	' >> "$TMPROOT/records"
+}
+
+collect_leases() {
+	[ -f "$LEASES" ] || return 0
+	awk -v now="$(date +%s)" '
+	function ismac(m, a, n, i) {
+		m = tolower(m)
+		if (length(m) != 17) return 0
+		n = split(m, a, ":")
+		if (n != 6) return 0
+		for (i = 1; i <= n; i++)
+			if (a[i] !~ /^[0-9a-f][0-9a-f]$/) return 0
+		return 1
+	}
+	{
+		raw = $1
+		expiry = raw + 0
+		mac = tolower($2)
+		ip = $3
+		host = $4
+		if (!ismac(mac)) next
+		if (host == "*") host = ""
+		valid = (raw == "0" || (raw ~ /^[0-9]+$/ && expiry > now)) ? 1 : 0
+		printf "L\t%s\t%s\t%s\t%d\n", mac, host, ip, valid
+	}
+	' "$LEASES" >> "$TMPROOT/records"
+}
+
+collect_neigh() {
+	$IP -4 neigh show dev "$1" 2>/dev/null | awk '
+	function ismac(m, a, n, i) {
+		m = tolower(m)
+		if (length(m) != 17) return 0
+		n = split(m, a, ":")
+		if (n != 6) return 0
+		for (i = 1; i <= n; i++)
+			if (a[i] !~ /^[0-9a-f][0-9a-f]$/) return 0
+		return 1
+	}
+	{
+		ip = $1
+		mac = ""
+		for (i = 1; i <= NF; i++)
+			if ($i == "lladdr") mac = $(i + 1)
+		if (mac == "" || !ismac(mac)) next
+		printf "N\t%s\t%s\t%s\n", tolower(mac), ip, $NF
+	}
+	' >> "$TMPROOT/records"
+}
+
+collect_devpin() {
+	local secs sec mac note line
+	secs=$($UCI show devpin 2>/dev/null | sed -n 's/^devpin\.\([^.=]*\)=device$/\1/p')
+	for sec in $secs; do
+		mac=$($UCI -q get "devpin.$sec.mac" 2>/dev/null)
+		note=$($UCI -q get "devpin.$sec.note" 2>/dev/null)
+		line=$($UCI -q get "devpin.$sec.line" 2>/dev/null)
+		[ "$line" = "none" ] && line=
+		[ -n "$mac" ] || continue
+		mac=$(lower "$mac")
+		is_mac "$mac" || continue
+		[ -n "$note" ] || [ -n "$line" ] || continue
+		printf 'D\t%s\t%s\t%s\n' "$mac" "$note" "$line" >> "$TMPROOT/records"
+	done
+}
+
+merge_records() {
+	awk -F '\t' '
+	BEGIN { OFS = "\037"; EMDASH = "—" }
+	function clean(n) {
+		sub(/^[ \t]+/, "", n); sub(/[ \t]+$/, "", n)
+		if (n == "*") return ""
+		return n
+	}
+	function addip(m, ip,   k) {
+		if (ip == "") return
+		k = m SUBSEP ip
+		if (!(k in ipseen)) {
+			ipseen[k] = 1
+			ipcount[m]++
+		}
+	}
+	{
+		typ = $1; mac = $2
+		if (mac == "") next
+		if (!(mac in seen)) { seen[mac] = 1; order[++n] = mac }
+		if (typ == "S") {
+			src_static[mac] = 1
+			nm = clean($3)
+			if (nm != "" && static_name[mac] == "") static_name[mac] = nm
+			if (static_ip[mac] == "") static_ip[mac] = $4
+			addip(mac, $4)
+		}
+		else if (typ == "L") {
+			src_lease[mac] = 1
+			nm = clean($3)
+			if (nm != "" && lease_name[mac] == "") lease_name[mac] = nm
+			if ($5 == "1") {
+				lease_valid[mac] = 1
+				if (lease_ip[mac] == "") lease_ip[mac] = $4
+				addip(mac, $4)
+			} else if (expired_ip[mac] == "") {
+				expired_ip[mac] = $4
+			}
+		}
+		else if (typ == "N") {
+			src_neigh[mac] = 1
+			addip(mac, $3)
+			# DELAY/PROBE are the transient states a host enters right
+			# after it starts talking, so they mean "online" too.
+			# STALE/FAILED/INCOMPLETE do not.
+			if ($4 == "REACHABLE" || $4 == "DELAY" || $4 == "PROBE") {
+				if (reach_ip[mac] == "") reach_ip[mac] = $3
+			} else if (stale_ip[mac] == "") {
+				stale_ip[mac] = $3
+			}
+		}
+		else if (typ == "D") {
+			note[mac] = $3
+			line[mac] = $4
+			if (line[mac] == "none") line[mac] = ""
+		}
+	}
+	END {
+		for (i = 1; i <= n; i++) {
+			mac = order[i]
+			hn = static_name[mac]
+			if (hn == "") hn = lease_name[mac]
+			if (hn == "") hn = EMDASH
+			hostname[mac] = hn
+			if (hn != EMDASH) namecount[hn]++
+		}
+		for (i = 1; i <= n; i++) {
+			mac = order[i]
+			if (reach_ip[mac] != "") ip = reach_ip[mac]
+			else if (lease_ip[mac] != "") ip = lease_ip[mac]
+			else if (static_ip[mac] != "") ip = static_ip[mac]
+			else if (stale_ip[mac] != "") ip = stale_ip[mac]
+			else if (expired_ip[mac] != "") ip = expired_ip[mac]
+			else ip = ""
+			extra = ipcount[mac]
+			if (ip != "" && extra > 0) extra--
+			else extra = 0
+			src = ""
+			if (src_static[mac]) src = src "static,"
+			if (src_lease[mac]) src = src "lease,"
+			if (src_neigh[mac]) src = src "neigh,"
+			sub(/,$/, "", src)
+			# A valid DHCP lease still wins over neighbour state; otherwise
+			# only REACHABLE/DELAY/PROBE neighbours count as online.
+			online = (lease_valid[mac] || reach_ip[mac] != "") ? 1 : 0
+			randmac = (substr(mac, 2, 1) ~ /[26ae]/) ? 1 : 0
+			multi = (hostname[mac] != EMDASH && namecount[hostname[mac]] > 1) ? 1 : 0
+			printf "%s\037%s\037%d\037%s\037%s\037%s\037%d\037%d\037%d\037%s\n", \
+				mac, ip, extra, hostname[mac], note[mac], line[mac], \
+				online, randmac, multi, src
+		}
+	}
+	' "$TMPROOT/records" > "$TMPROOT/merged"
+}
+
+do_list() {
+	local lan maskline mask mask_source lines
+	local mac ip extra host note line online rand multi src s
+	local oldIFS
+
+	lan=$(get_lan_dev)
+	maskline=$("$APPLY" mask 2>/dev/null)
+	if [ -z "$maskline" ]; then
+		maskline="0x00003f00|default"
+	fi
+	mask=${maskline%%|*}
+	mask_source=${maskline#*|}
+	[ "$mask_source" = "$maskline" ] && mask_source=default
+	mask=$(printf '0x%x' "$((mask))")
+
+	lines=$("$APPLY" detect 2>/dev/null)
+
+	TMPROOT=$(mktemp -d "${TMPDIR:-/tmp}/devpin.XXXXXX") || {
+		emit_error "internal" "cannot create temporary directory"
+		return
+	}
+	: > "$TMPROOT/records"
+	collect_static
+	collect_leases
+	collect_neigh "$lan"
+	collect_devpin
+	merge_records
+
+	json_init
+	json_add_array "lines"
+	if [ -n "$lines" ]; then
+		oldIFS=$IFS
+		IFS='
+'
+		for line in $lines; do
+			IFS='|' read -r s ip extra src <<EOF
+$line
+EOF
+			IFS='
+'
+			json_add_object
+			json_add_string "id" "$s"
+			json_add_string "label" "$s ($ip)"
+			json_close_object
+		done
+		IFS=$oldIFS
+	fi
+	json_close_array
+	json_add_string "mask" "$mask"
+	json_add_string "mask_source" "$mask_source"
+	json_add_string "lan_dev" "$lan"
+	json_add_array "devices"
+	while IFS="$US" read -r mac ip extra host note line online rand multi src; do
+		json_add_object
+		json_add_string "mac" "$mac"
+		json_add_string "ip" "$ip"
+		json_add_int "ip_extra" "$extra"
+		json_add_string "hostname" "$host"
+		json_add_string "note" "$note"
+		json_add_string "line" "$line"
+		json_add_int "online" "$online"
+		json_add_int "rand_mac" "$rand"
+		json_add_int "multi_name_warn" "$multi"
+		json_add_array "src"
+		oldIFS=$IFS
+		IFS=,
+		for s in $src; do
+			[ -n "$s" ] && json_push_string "$s"
+		done
+		IFS=$oldIFS
+		json_close_array
+		json_close_object
+	done < "$TMPROOT/merged"
+	json_close_array
+	json_dump
+}
+
+acquire_lock() {
+	[ "${DEVPIN_LOCKED:-0}" = "1" ] && return 0
+	local d i
+	d=${LOCK_FILE%/*}
+	[ "$d" = "$LOCK_FILE" ] && d=.
+	mkdir -p "$d" 2>/dev/null
+	exec 9>"$LOCK_FILE" || return 1
+	if command -v flock >/dev/null 2>&1; then
+		flock -w 5 9 || return 1
+		return 0
+	fi
+	# BusyBox normally provides flock.  Keep a simple fallback for images
+	# where the applet was stripped.
+	LOCKDIR="${LOCK_FILE}.d"
+	i=0
+	while [ "$i" -lt 50 ]; do
+		if mkdir "$LOCKDIR" 2>/dev/null; then
+			trap 'rmdir "$LOCKDIR" 2>/dev/null; cleanup' EXIT
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.1 2>/dev/null || sleep 1
+	done
+	return 1
+}
+
+validate_note() {
+	local n clean
+	n=$1
+	[ "${#n}" -le 256 ] || return 1
+	clean=$(printf '%s' "$n" | LC_ALL=C tr -d '\001-\037\177')
+	[ "$clean" = "$n" ] || return 1
+	return 0
+}
+
+set_line() {
+	local input mac line expect note_opt have_note sec old target newnote
+	local lines out rc note_now line_now oldnote
+	input=$(cat)
+	json_init
+	json_load "$input" || { emit_error "bad_request" "invalid JSON arguments"; return; }
+	json_get_var mac mac
+	json_get_var line line
+	json_get_var expect expect
+	json_get_var note_opt note_opt
+	have_note=0
+	if json_get_type _t note_opt >/dev/null 2>&1; then have_note=1; fi
+
+	mac=$(lower "$mac")
+	if ! is_mac "$mac"; then emit_error "bad_mac" "invalid MAC address"; return; fi
+	[ "$line" = "none" ] && line=
+	[ "$expect" = "none" ] && expect=
+	target=$line
+	if ! acquire_lock; then emit_error "busy" "another devpin operation is in progress"; return; fi
+
+	sec="d_$(printf '%s' "$mac" | tr -d ':')"
+	old=$($UCI -q get "devpin.$sec.line" 2>/dev/null)
+	[ "$old" = "none" ] && old=
+	if [ "$old" != "$expect" ]; then
+		emit_error "conflict" "line changed from '$expect' to '$old'; list refreshed"
+		return
+	fi
+
+	lines=$("$APPLY" detect 2>/dev/null)
+	if [ -z "$lines" ]; then
+		emit_error "detect_failed" "no usable WAN line (ip rule/route/network device)"
+		return
+	fi
+	if [ -n "$target" ]; then
+		if ! printf '%s\n' "$lines" | awk -F'|' -v l="$target" '$1 == l { found = 1 } END { exit !found }'; then
+			emit_error "bad_line" "line '$target' is not currently available"
+			return
+		fi
+	fi
+
+	oldnote=$($UCI -q get "devpin.$sec.note" 2>/dev/null)
+	newnote=$oldnote
+	if [ "$have_note" = "1" ]; then
+		if ! validate_note "$note_opt"; then
+			emit_error "bad_note" "note is too long or contains control characters"
+			return
+		fi
+		newnote=$note_opt
+	fi
+
+	if [ "$target" = "$old" ] && [ "$have_note" = "0" ]; then
+		json_init
+		json_add_int "ok" 1
+		json_add_string "line" "${target:-none}"
+		json_add_int "applied" 0
+		json_dump
+		return
+	fi
+
+	$UCI set "devpin.$sec=device" 2>/dev/null || {
+		$UCI revert devpin 2>/dev/null
+		emit_error "uci_failed" "cannot create devpin section"
+		return
+	}
+	$UCI set "devpin.$sec.mac=$mac" 2>/dev/null || {
+		$UCI revert devpin 2>/dev/null
+		emit_error "uci_failed" "cannot set MAC"
+		return
+	}
+	if [ -n "$newnote" ]; then
+		$UCI set "devpin.$sec.note=$newnote" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot set note"
+			return
+		}
+	elif [ -n "$oldnote" ]; then
+		$UCI -q delete "devpin.$sec.note" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot delete devpin.$sec.note"
+			return
+		}
+	fi
+	if [ -n "$target" ]; then
+		$UCI set "devpin.$sec.line=$target" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot set line"
+			return
+		}
+	elif [ -n "$old" ]; then
+		$UCI -q delete "devpin.$sec.line" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot delete devpin.$sec.line"
+			return
+		}
+	fi
+	note_now=$($UCI -q get "devpin.$sec.note" 2>/dev/null)
+	line_now=$($UCI -q get "devpin.$sec.line" 2>/dev/null)
+	if [ -z "$note_now" ] && [ -z "$line_now" ]; then
+		$UCI -q delete "devpin.$sec" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot delete devpin.$sec"
+			return
+		}
+	fi
+
+	out=$(DEVPIN_LOCKED=1 "$APPLY" apply 2>&1)
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		$UCI revert devpin 2>/dev/null
+		case "$out" in
+			*"detect"*|*"no usable"*) emit_error "detect_failed" "$out" ;;
+			*) emit_error "apply_failed" "$out" ;;
+		esac
+		return
+	fi
+	case "$out" in
+		*"devpin: warn:"*) printf '%s\n' "$out" >&2 ;;
+	esac
+	if ! $UCI commit devpin 2>/dev/null; then
+		$UCI revert devpin 2>/dev/null
+		DEVPIN_LOCKED=1 "$APPLY" apply >/dev/null 2>&1
+		emit_error "commit_failed" "failed to commit devpin configuration"
+		return
+	fi
+
+	json_init
+	json_add_int "ok" 1
+	json_add_string "line" "${target:-none}"
+	if printf '%s\n' "$out" | grep -qx disabled; then
+		json_add_int "applied" 0
+		json_add_string "msg" "已保存，插件当前处于停用状态，启用后生效"
+	else
+		json_add_int "applied" 1
+	fi
+	json_dump
+}
+
+set_note() {
+	local input mac note sec line
+	input=$(cat)
+	json_init
+	json_load "$input" || { emit_error "bad_request" "invalid JSON arguments"; return; }
+	json_get_var mac mac
+	json_get_var note note
+	mac=$(lower "$mac")
+	if ! is_mac "$mac"; then emit_error "bad_mac" "invalid MAC address"; return; fi
+	if ! validate_note "$note"; then
+		emit_error "bad_note" "note is too long or contains control characters"
+		return
+	fi
+	if ! acquire_lock; then emit_error "busy" "another devpin operation is in progress"; return; fi
+	sec="d_$(printf '%s' "$mac" | tr -d ':')"
+	$UCI set "devpin.$sec=device" 2>/dev/null || {
+		$UCI revert devpin 2>/dev/null
+		emit_error "uci_failed" "cannot create devpin section"
+		return
+	}
+	$UCI set "devpin.$sec.mac=$mac" 2>/dev/null || {
+		$UCI revert devpin 2>/dev/null
+		emit_error "uci_failed" "cannot set MAC"
+		return
+	}
+	if [ -n "$note" ]; then
+		$UCI set "devpin.$sec.note=$note" 2>/dev/null || {
+			$UCI revert devpin 2>/dev/null
+			emit_error "uci_failed" "cannot set note"
+			return
+		}
+	else
+		$UCI -q delete "devpin.$sec.note" 2>/dev/null
+	fi
+	line=$($UCI -q get "devpin.$sec.line" 2>/dev/null)
+	if [ -z "$note" ] && [ -z "$line" ]; then
+		$UCI -q delete "devpin.$sec" 2>/dev/null
+	fi
+	if ! $UCI commit devpin 2>/dev/null; then
+		$UCI revert devpin 2>/dev/null
+		emit_error "uci_failed" "failed to commit devpin configuration"
+		return
+	fi
+	json_init
+	json_add_int "ok" 1
+	json_add_string "note" "$note"
+	json_dump
+}
+
+case "${1:-}" in
+	list)
+		# rpcd exec 协议：list 必须输出「方法签名表」，业务数据走 call list
+		printf '%s\n' '{"list":{},"set_line":{"mac":"str","line":"str","expect":"str","note_opt":"str"},"set_note":{"mac":"str","note":"str"}}'
+		;;
+	call)
+		case "${2:-}" in
+			list) do_list ;;
+			set_line) set_line ;;
+			set_note) set_note ;;
+			*) emit_error "unknown_method" "unknown method: ${2:-}" ;;
+		esac
+		;;
+	*)
+		emit_error "bad_request" "usage: $0 {list|call <method>}"
+		;;
+esac

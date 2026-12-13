@@ -1,0 +1,13 @@
+{
+	"admin/network/devpin": {
+		"title": "设备选线",
+		"order": 30,
+		"action": {
+			"type": "view",
+			"path": "devpin/devices"
+		},
+		"depends": {
+			"acl": [ "luci-app-devpin" ]
+		}
+	}
+}

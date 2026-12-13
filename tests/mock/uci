@@ -1,0 +1,236 @@
+#!/bin/sh
+# Minimal UCI mock for the build host.  It is intentionally test-only.
+# DEVPTEST_UCI_DIR must point at a directory containing UCI config files.
+
+DIR=${DEVPTEST_UCI_DIR:?DEVPTEST_UCI_DIR is required}
+Q=0
+if [ "${1:-}" = "-q" ]; then
+	Q=1
+	shift
+fi
+CMD=${1:-}
+[ "$#" -gt 0 ] && shift
+TXN="$DIR/.txn"
+TMP="${TMPDIR:-/tmp}/uci.$$"
+
+err() { [ "$Q" = "1" ] || printf 'uci: %s\n' "$*" >&2; }
+cfgfile() { printf '%s/%s' "$DIR" "$1"; }
+
+# Convert a config file to a tab-separated table:
+#   S <section> <type> <name>
+#   O <section> <type> <option> <value>
+#   L <section> <type> <option> <value>
+parse_file() {
+	awk '
+	function unq(s, q) {
+		q = sprintf("%c", 39)
+		sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s)
+		if (substr(s, 1, 1) == q && substr(s, length(s), 1) == q)
+			return substr(s, 2, length(s) - 2)
+		if (substr(s, 1, 1) == "\"" && substr(s, length(s), 1) == "\"")
+			return substr(s, 2, length(s) - 2)
+		return s
+	}
+	function splitv(s, a,   i, c, n, cur, qc) {
+		n = 0; cur = ""; qc = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (qc != "") {
+				if (c == qc) { a[++n] = cur; cur = ""; qc = "" }
+				else cur = cur c
+			}
+			else if (c == "\"" || c == sprintf("%c", 39)) { qc = c; cur = "" }
+			else if (c == " " || c == "\t") { if (cur != "") { a[++n] = cur; cur = "" } }
+			else cur = cur c
+		}
+		if (cur != "" || qc != "") a[++n] = cur
+		return n
+	}
+	BEGIN { OFS = "\t" }
+	$1 == "config" {
+		type = $2
+		name = unq($3)
+		if (name == "") {
+			anon[type]++
+			id = "@" type "[" (anon[type] - 1) "]"
+		} else {
+			id = name
+		}
+		print "S", id, type, name
+		cur = id; curtype = type
+		next
+	}
+	$1 == "option" && cur != "" {
+		key = $2
+		rest = $0
+		sub(/^[ \t]*option[ \t]+[^ \t]+[ \t]*/, "", rest)
+		print "O", cur, curtype, key, unq(rest)
+		next
+	}
+	$1 == "list" && cur != "" {
+		key = $2
+		rest = $0
+		sub(/^[ \t]*list[ \t]+[^ \t]+[ \t]*/, "", rest)
+		n = splitv(rest, a)
+		for (i = 1; i <= n; i++)
+			print "L", cur, curtype, key, a[i]
+		next
+	}
+	' "$1" > "$TMP"
+}
+
+render_table() {
+	file=${1:-$TMP}
+	awk -F '\t' '
+	function q(s, c) { c = sprintf("%c", 39); return c s c }
+	$1 == "S" {
+		if ($4 != "") printf "config %s %s\n", $3, q($4)
+		else printf "config %s\n", $3
+		next
+	}
+	$1 == "O" { printf "\toption %s %s\n", $4, q($5); next }
+	$1 == "L" { printf "\tlist %s %s\n", $4, q($5); next }
+	' "$file"
+}
+
+backup() {
+	mkdir -p "$TXN" 2>/dev/null
+	[ -f "$TXN/$1.orig" ] || cp "$DIR/$1" "$TXN/$1.orig" 2>/dev/null || :
+}
+
+section_type() {
+	parse_file "$DIR/$1"
+	awk -F '\t' -v s="$2" '$1 == "S" && $2 == s { print $3; exit }' "$TMP"
+}
+
+case "$CMD" in
+	get)
+		key=${1:-}
+		config=${key%%.*}
+		rest=${key#*.}
+		[ "$rest" != "$key" ] || { err "bad key"; exit 1; }
+		section=${rest%%.*}
+		option=${rest#*.}
+		[ "$section" != "$rest" ] || { err "bad key"; exit 1; }
+		[ -f "$DIR/$config" ] || { err "no config $config"; exit 1; }
+		parse_file "$DIR/$config"
+		awk -F '\t' -v s="$section" -v o="$option" '
+			($1 == "O" || $1 == "L") && $2 == s && $4 == o {
+				if (seen) printf " "
+				printf "%s", $5
+				seen = 1
+			}
+			END { if (!seen) exit 1; printf "\n" }
+		' "$TMP"
+		rc=$?
+		rm -f "$TMP"
+		exit $rc
+		;;
+	show)
+		config=${1:-}
+		if [ -n "$config" ]; then
+			[ -f "$DIR/$config" ] || { err "no config $config"; exit 1; }
+			parse_file "$DIR/$config"
+			awk -F '\t' -v c="$config" '
+				function q(s, x) { x = sprintf("%c", 39); return x s x }
+				$1 == "S" { print c "." $2 "=" $3; next }
+				$1 == "O" { print c "." $2 "." $4 "=" q($5); next }
+				$1 == "L" { print c "." $2 "." $4 "=" q($5); next }
+			' "$TMP"
+			rm -f "$TMP"
+		else
+			for f in "$DIR"/*; do
+				[ -f "$f" ] || continue
+				b=${f##*/}
+				case "$b" in .*) continue ;; esac
+				parse_file "$f"
+				awk -F '\t' -v c="$b" '
+					function q(s, x) { x = sprintf("%c", 39); return x s x }
+					$1 == "S" { print c "." $2 "=" $3; next }
+					$1 == "O" { print c "." $2 "." $4 "=" q($5); next }
+					$1 == "L" { print c "." $2 "." $4 "=" q($5); next }
+				' "$TMP"
+			done
+			rm -f "$TMP"
+		fi
+		;;
+	set)
+		kv=${1:-}
+		key=${kv%%=*}
+		value=${kv#*=}
+		[ "$key" != "$kv" ] || { err "bad assignment"; exit 1; }
+		config=${key%%.*}
+		rest=${key#*.}
+		section=${rest%%.*}
+		option=
+		[ "$section" != "$rest" ] && option=${rest#*.}
+		[ -f "$DIR/$config" ] || : > "$DIR/$config"
+		backup "$config"
+		parse_file "$DIR/$config"
+		if [ -z "$option" ]; then
+			awk -F '\t' -v s="$section" -v v="$value" '
+				BEGIN { OFS = "\t"; found = 0 }
+				$1 == "S" && $2 == s { $3 = v; print; found = 1; next }
+				{ print }
+				END { if (!found) print "S", s, v, s }
+			' "$TMP" > "$TMP.new"
+		else
+			type=$(awk -F '\t' -v s="$section" '$1 == "S" && $2 == s { print $3; exit }' "$TMP")
+			[ -n "$type" ] || { rm -f "$TMP" "$TMP.new"; err "no section $section"; exit 1; }
+			AWK_VALUE=$value awk -F '\t' -v s="$section" -v t="$type" -v o="$option" '
+				BEGIN { OFS = "\t"; found = 0; v = ENVIRON["AWK_VALUE"] }
+				$1 == "O" && $2 == s && $4 == o {
+					if (!found) { $5 = v; print; found = 1 }
+					next
+				}
+				$1 == "L" && $2 == s && $4 == o { next }
+				{ print }
+				END { if (!found) print "O", s, t, o, v }
+			' "$TMP" > "$TMP.new"
+		fi
+		mv "$TMP.new" "$TMP"
+		render_table "$TMP" > "$DIR/$config"
+		rm -f "$TMP"
+		;;
+	delete)
+		key=${1:-}
+		config=${key%%.*}
+		rest=${key#*.}
+		section=${rest%%.*}
+		option=
+		[ "$section" != "$rest" ] && option=${rest#*.}
+		[ -f "$DIR/$config" ] || { err "no config $config"; exit 1; }
+		backup "$config"
+		parse_file "$DIR/$config"
+		if [ -z "$option" ]; then
+			awk -F '\t' -v s="$section" 'BEGIN { OFS = "\t" } $2 != s { print }' "$TMP" > "$TMP.new"
+		else
+			awk -F '\t' -v s="$section" -v o="$option" 'BEGIN { OFS = "\t" } !(($1 == "O" || $1 == "L") && $2 == s && $4 == o) { print }' "$TMP" > "$TMP.new"
+		fi
+		mv "$TMP.new" "$TMP"
+		render_table "$TMP" > "$DIR/$config"
+		rm -f "$TMP"
+		;;
+	commit)
+		rm -rf "$TXN"
+		;;
+	revert)
+		if [ -d "$TXN" ]; then
+			for f in "$TXN"/*.orig; do
+				[ -f "$f" ] || continue
+				b=${f##*/}
+				b=${b%.orig}
+				cp "$f" "$DIR/$b"
+			done
+			rm -rf "$TXN"
+		fi
+		;;
+	changes)
+		# Not needed by the backend; provide an empty, successful command.
+		;;
+	*)
+		err "unsupported command: $CMD"
+		exit 1
+		;;
+esac
+exit 0

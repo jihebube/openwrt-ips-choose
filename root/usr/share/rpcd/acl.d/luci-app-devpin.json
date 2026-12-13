@@ -1,0 +1,15 @@
+{
+	"luci-app-devpin": {
+		"description": "Device WAN line pinning",
+		"read": {
+			"ubus": {
+				"luci.devpin": [ "list" ]
+			}
+		},
+		"write": {
+			"ubus": {
+				"luci.devpin": [ "set_line", "set_note" ]
+			}
+		}
+	}
+}

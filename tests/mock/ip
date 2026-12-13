@@ -1,0 +1,32 @@
+#!/bin/sh
+# Test-only ip(8) mock.  It returns the fixture text selected by environment
+# variables instead of touching the host network stack.
+
+set -u
+case "${1:-}" in
+	-4) shift ;;
+esac
+cmd=${1:-}
+[ "$#" -gt 0 ] && shift
+
+case "$cmd" in
+	rule)
+		[ "${1:-}" = "show" ] || exit 1
+		cat "${DEVPTEST_IP_RULE:?DEVPTEST_IP_RULE is required}"
+		;;
+	route)
+		[ "${1:-}" = "show" ] || exit 1
+		shift
+		[ "${1:-}" = "table" ] || exit 1
+		table=${2:?table number required}
+		cat "${DEVPTEST_ROUTE_DIR:?DEVPTEST_ROUTE_DIR is required}/table$table"
+		;;
+	neigh)
+		[ "${1:-}" = "show" ] || exit 1
+		cat "${DEVPTEST_NEIGH:?DEVPTEST_NEIGH is required}"
+		;;
+	*)
+		printf 'mock ip: unsupported: %s\n' "$*" >&2
+		exit 1
+		;;
+esac

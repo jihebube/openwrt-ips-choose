@@ -1,0 +1,19 @@
+#!/bin/sh /etc/rc.common
+# luci-app-devpin service.
+# START after mwan3 so that its rules and ip rules are in place.
+# STOP before mwan3 so that our table is removed first.
+
+START=99
+STOP=10
+
+start() {
+	/usr/lib/devpin/apply.sh apply
+}
+
+reload() {
+	/usr/lib/devpin/apply.sh apply
+}
+
+stop() {
+	/usr/lib/devpin/apply.sh clear
+}

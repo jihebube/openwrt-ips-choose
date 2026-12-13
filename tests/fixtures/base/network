@@ -1,0 +1,11 @@
+config interface 'lan'
+	option device 'br-lan'
+	option proto 'static'
+
+config interface 'wan'
+	option device 'pppoe-wan1'
+	option proto 'pppoe'
+
+config interface 'wan2'
+	option device 'pppoe-wan2'
+	option proto 'pppoe'

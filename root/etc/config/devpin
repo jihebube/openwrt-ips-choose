@@ -1,0 +1,7 @@
+config globals 'globals'
+	option enabled '1'
+	option lan_dev ''
+
+# Device sections are managed by the LuCI page.  A section is named
+# d_<12 lowercase hex digits> and contains mac/note/line.  line is a
+# detected mwan3 interface name, never a hard-coded mark.

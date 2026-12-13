@@ -1,0 +1,15 @@
+config globals 'globals'
+	option enabled '1'
+	option lan_dev 'br-lan'
+
+config device 'd_02000000000a'
+	option mac '02:00:00:00:00:0a'
+	option line 'wan'
+
+config device 'd_02000000000b'
+	option mac '02:00:00:00:00:0b'
+	option line 'wan2'
+
+config device 'd_02000000000c'
+	option mac '02:00:00:00:00:0c'
+	option line 'wan'

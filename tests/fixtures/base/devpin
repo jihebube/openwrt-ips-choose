@@ -1,0 +1,8 @@
+config globals 'globals'
+	option enabled '1'
+	option lan_dev 'br-lan'
+
+config device 'd_02000000000a'
+	option mac '02:00:00:00:00:0a'
+	option note '客厅"电视"\测试'
+	option line 'wan'

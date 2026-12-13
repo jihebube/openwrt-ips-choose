@@ -1,0 +1,8 @@
+192.168.50.20 dev br-lan lladdr 02:00:00:00:00:20 REACHABLE
+192.168.50.15 dev br-lan lladdr 02:00:00:00:00:0f STALE
+192.168.50.30 dev br-lan lladdr 02:00:00:00:00:30 FAILED
+192.168.50.31 dev br-lan  FAILED
+192.168.50.101 dev br-lan lladdr 02:00:00:00:00:0a REACHABLE
+192.168.50.40 dev br-lan lladdr 02:00:00:00:00:40 DELAY
+192.168.50.41 dev br-lan lladdr 02:00:00:00:00:41 PROBE
+192.168.50.42 dev br-lan lladdr 02:00:00:00:00:42 STALE
